@@ -59,7 +59,14 @@ public class QuotePage extends BasePage {
             Map.entry("username", "username"),
             Map.entry("password", "password"),
             Map.entry("confirm password", "confirmpassword"),
-            Map.entry("comments", "Comments"));
+            Map.entry("comments", "Comments"),
+            // Rows that only some vehicle types show
+            Map.entry("model", "model"),
+            Map.entry("cylinder capacity", "cylindercapacity"),
+            Map.entry("motorcycle seats", "numberofseatsmotorcycle"),
+            Map.entry("payload", "payload"),
+            Map.entry("total weight", "totalweight"),
+            Map.entry("right hand drive", "righthanddriveyes"));
 
     private static final Map<String, String> HOBBY_IDS = Map.of(
             "Speeding", "speeding", "Bungee Jumping", "bungeejumping",
@@ -69,6 +76,8 @@ public class QuotePage extends BasePage {
             "Euro Protection", "EuroProtection", "Legal Defense Insurance", "LegalDefenseInsurance");
 
     private static final By PRICE_TABLE = By.id("priceTable");
+    private static final By HOME_NAV = By.cssSelector(".main-navigation a[id^='nav_']");
+    private static final By FORM_TITLE = By.id("selectedinsurance");
     private static final By SUCCESS_ALERT = By.cssSelector(".sweet-alert.visible");
     private static final By SUCCESS_TITLE = By.cssSelector(".sweet-alert.visible h2");
 
@@ -82,6 +91,79 @@ public class QuotePage extends BasePage {
         click(By.id("nav_automobile"));
         waitForVisible(By.id("make"));
         return this;
+    }
+
+    /** The public home page (index.php), from which each vehicle type's form is reached. */
+    public QuotePage openHome() {
+        driver.get(ConfigReader.baseUrl() + "/index.php");
+        waitForVisible(By.cssSelector(".main-navigation a#nav_automobile"));
+        return this;
+    }
+
+    /** Texts of the vehicle links in the main navigation; the social links carry an icon only. */
+    public List<String> navigationLinks() {
+        return driver.findElements(HOME_NAV).stream().map(e -> e.getText().trim()).filter(t -> !t.isEmpty()).toList();
+    }
+
+    /** Follows the home page link of a vehicle type (Automobile, Truck, Motorcycle, Camper); the app keeps the type in a cookie. */
+    public QuotePage openForm(String vehicleType) {
+        openHome();
+        click(By.cssSelector(".main-navigation a#nav_" + vehicleType.toLowerCase()));
+        waitForVisible(By.id("make"));
+        waitUntil(d -> !d.findElement(FORM_TITLE).getText().trim().isEmpty());
+        return this;
+    }
+
+    /** e.g. "Truck Insurance". */
+    public String formTitle() {
+        return text(FORM_TITLE);
+    }
+
+    /** Whether a field's row is on the form: the app removes the rows that do not apply to the vehicle type. */
+    public boolean isFieldShown(String key) {
+        String id = FIELD_IDS.get(key);
+        if (id == null) {
+            throw new IllegalArgumentException("Unknown form field: " + key);
+        }
+        Object shown = ((JavascriptExecutor) driver).executeScript(
+                "const el = document.getElementById(arguments[0]); if (!el) return false;"
+                        + " const f = el.closest('.field') || el; return !!(f.offsetWidth || f.offsetHeight || f.getClientRects().length);", id);
+        return Boolean.TRUE.equals(shown);
+    }
+
+    /** Clicks the visible step's Prev button and waits for the step to change. */
+    public QuotePage prev() {
+        String before = currentStep();
+        WebElement visible = waitUntil(d -> d.findElements(By.cssSelector("button.prev")).stream()
+                .filter(WebElement::isDisplayed).findFirst().orElse(null));
+        visible.click();
+        waitUntil(d -> !currentStep().equals(before));
+        return this;
+    }
+
+    /** The current value of a field: the selected option's text for dropdowns, the typed text otherwise. */
+    public String fieldValue(String key) {
+        String id = FIELD_IDS.get(key);
+        if (id == null) {
+            throw new IllegalArgumentException("Unknown form field: " + key);
+        }
+        WebElement element = driver.findElement(By.id(id));
+        if ("select".equalsIgnoreCase(element.getTagName())) {
+            return new Select(element).getFirstSelectedOption().getText().trim();
+        }
+        return element.getDomProperty("value").trim();
+    }
+
+    /** The cells of a price table row after its label, e.g. "Worldwide Cover" -> [No, Limited, Limited, Unlimited]. */
+    public List<String> priceTableRow(String label) {
+        waitForVisible(PRICE_TABLE);
+        for (WebElement row : driver.findElements(By.cssSelector("#priceTable tbody tr"))) {
+            List<WebElement> cells = row.findElements(By.tagName("td"));
+            if (!cells.isEmpty() && cells.get(0).getDomProperty("textContent").trim().equals(label)) {
+                return cells.stream().skip(1).map(c -> c.getDomProperty("textContent").trim()).toList();
+            }
+        }
+        throw new IllegalArgumentException("No price table row labelled " + label);
     }
 
     public String currentStep() {
